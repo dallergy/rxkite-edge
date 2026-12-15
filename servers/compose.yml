@@ -1,0 +1,50 @@
+# Tailscale on an app server (BOM-1, BOM-2): the backup edge's only way in. Like cloudflared, it only dials out,
+# so no port opens on the server. A Portainer stack of its own beside the app's stack, the same on both servers
+# except TS_HOSTNAME and the auth key.
+#
+# Only port 3070 (the app on the server's loopback) is offered to the tailnet, and the tailnet policy
+# (tailnet/policy.hujson) lets only the backup edge reach it. This file holds a secret once filled in: keep the
+# filled-in copy out of git.
+name: rxkite-tailnet
+
+services:
+  tailscale:
+    # From GitHub's registry, not Docker Hub, whose downloads go through Cloudflare.
+    image: ghcr.io/tailscale/tailscale:stable
+    restart: unless-stopped
+    # The app listens on the host's loopback (prescribe's docker-compose.yml: network_mode host, 127.0.0.1:3070).
+    network_mode: host
+    # Userspace networking: no tailscale0 interface and no extra privileges on the server.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # The serve config offers 127.0.0.1:3070 to the tailnet as port 3070, written before Tailscale starts.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /tmp/rxkite
+        echo '{"TCP":{"3070":{"TCPForward":"127.0.0.1:3070"}}}' > /tmp/rxkite/serve.json
+        exec /usr/local/bin/containerboot
+    environment:
+      # bom-1 on BOM-1, bom-2 on BOM-2: the backup edge's UPSTREAMS use these names.
+      TS_HOSTNAME: "bom-1"
+      # A one-off auth key (Tailscale admin → Settings → Keys): not reusable, pre-approved, tag tag:rxkite-app.
+      # Used once: the node's identity is then kept in the volume below. Never in git.
+      TS_AUTHKEY: ""
+      TS_EXTRA_ARGS: "--advertise-tags=tag:rxkite-app"
+      TS_AUTH_ONCE: "true"
+      TS_USERSPACE: "true"
+      TS_ACCEPT_DNS: "false"
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /tmp/rxkite/serve.json
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+    logging:
+      driver: journald
+      options:
+        tag: "rxkite/tailnet"
+
+volumes:
+  tailscale-state:

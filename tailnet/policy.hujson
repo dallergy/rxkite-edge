@@ -1,0 +1,28 @@
+// The parts of the tailnet policy file (Tailscale admin → Access controls) for RxKite's backup edge.
+// Merge them into the policy you have; don't paste this over it.
+//
+// The rule that matters: tag:rxkite-edge may reach tag:rxkite-app on TCP 3070, and nothing else, and no other
+// rule names either tag. If the policy still has the default "allow everything" rule
+// ({"src": ["*"], "dst": ["*"], "ip": ["*"]}), the edge containers could reach every device you have:
+// replace "*" there with "autogroup:member" first. The tests at the end fail the save if either way is open.
+{
+	"tagOwners": {
+		// The containers on Bunny Magic Containers (ephemeral nodes, one per running instance).
+		"tag:rxkite-edge": ["autogroup:admin"],
+		// The app servers, BOM-1 and BOM-2.
+		"tag:rxkite-app": ["autogroup:admin"],
+	},
+
+	"grants": [
+		// Bunny's edge reaches the app, and only the app.
+		{"src": ["tag:rxkite-edge"], "dst": ["tag:rxkite-app"], "ip": ["tcp:3070"]},
+	],
+
+	"tests": [
+		{
+			"src":    "tag:rxkite-edge",
+			"accept": ["tag:rxkite-app:3070"],
+			"deny":   ["tag:rxkite-app:22", "tag:rxkite-app:5432", "tag:rxkite-app:9000"],
+		},
+	],
+}

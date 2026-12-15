@@ -1,0 +1,115 @@
+# RxKite's backup edge: the door Bunny CDN uses to reach the app servers while Cloudflare is down, with no
+# port open on any server. It runs on Bunny Magic Containers beside the official Tailscale container, which
+# shares this container's localhost and offers the tailnet as a SOCKS5 proxy on localhost:1055.
+#
+#   doctor ─HTTPS─▶ Bunny CDN (rxkite.in) ─HTTPS + X-RxKite-Edge─▶ this Caddy ─SOCKS5─▶ tailscaled ─WireGuard─▶
+#   Tailscale on BOM-1 / BOM-2 (outbound only, like cloudflared) ─▶ the app on 127.0.0.1:3070
+#
+# What it does, in order:
+#  - answers GET /api/health to anyone, through to the app, so Bunny and Uptime Kuma can tell whether the whole
+#    path works (the app says only whether its database answers);
+#  - answers 404 to every other request without Bunny's secret header (EDGE_SECRET);
+#  - passes the rest to the first app server that is up (BOM-1, then BOM-2), as BACKUP_HOST, with the visitor's
+#    address from Bunny's X-Real-IP (Bunny always overwrites it) in X-Forwarded-For, where the app reads it on the
+#    backup address, and none of the Cloudflare headers a visitor could have sent along.
+#
+# Settings (the container's environment):
+#   UPSTREAMS    the app servers' Tailscale names and the app's port, first choice first: "bom-1:3070 bom-2:3070"
+#   EDGE_SECRET  openssl rand -hex 32 (letters and digits only), the same as in the pull zone's edge rule
+#   BACKUP_HOST  rxkite.in (the app's BACKUP_URL without https://)
+#   TS_SOCKS5    optional, Tailscale's SOCKS5 proxy (default 127.0.0.1:1055)
+
+{
+	# Nothing to administer at run time, and no public certificates: Bunny's edge holds rxkite.in's.
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+	# Bunny may connect to :8443 with any server name: each gets a certificate from Caddy's own local
+	# authority, made in memory on first use. Only this container can be asked (below, on the loopback).
+	on_demand_tls {
+		ask http://127.0.0.1:8081/
+	}
+	servers {
+		protocols h1 h2 h2c
+	}
+}
+
+(upstream) {
+	# BOM-1 while it answers, else BOM-2: like the tunnel's connectors, either server can take every request.
+	lb_policy first
+	# A request that couldn't reach a server tries the other for up to 10 s (GETs always; others when the
+	# connection itself failed). A server that fails once is skipped for 30 s; health checks every 5 s.
+	lb_try_duration 10s
+	lb_try_interval 250ms
+	fail_duration 30s
+	max_fails 1
+	health_uri /api/health
+	health_interval 5s
+	health_timeout 4s
+	# The app knows the backup address by this Host (prescribe: src/lib/server/backup-address.ts).
+	header_up Host {$BACKUP_HOST}
+	header_up X-Forwarded-Host {$BACKUP_HOST}
+	header_up X-Forwarded-Proto https
+	# A visitor can send these through Bunny untouched: never let them reach the app.
+	header_up -Cf-Connecting-Ip
+	header_up -Cf-Ipcountry
+	header_up -Cf-Ray
+	header_up -Cf-Visitor
+	header_up -True-Client-Ip
+	header_up -X-RxKite-Edge
+	transport http {
+		# The tailnet, through the Tailscale container's proxy; names are resolved there (MagicDNS).
+		network_proxy url socks5://{$TS_SOCKS5:127.0.0.1:1055}
+		dial_timeout 5s
+		# The TVs' held asks last 25 s and an import part can take a minute: as generous as Cloudflare's 100 s.
+		response_header_timeout 110s
+	}
+}
+
+(routes) {
+	@health {
+		method GET HEAD
+		path /api/health
+	}
+	handle @health {
+		reverse_proxy {$UPSTREAMS} {
+			import upstream
+		}
+	}
+
+	@edge header X-RxKite-Edge {$EDGE_SECRET}
+	handle @edge {
+		reverse_proxy {$UPSTREAMS} {
+			import upstream
+			# The visitor's address, as Bunny saw it (it replaces any X-Real-IP the visitor sent). The app takes the
+			# last X-Forwarded-For entry on the backup address, never CF-Connecting-IP.
+			header_up X-Forwarded-For {http.request.header.X-Real-IP}
+			header_up X-Real-Ip {http.request.header.X-Real-IP}
+		}
+	}
+
+	# Anyone else: nothing of RxKite's.
+	handle {
+		respond 404
+	}
+}
+
+# Bunny's CDN endpoint, with "SSL for origin" on: the way to use, so the hop from Bunny's edge to this
+# container is encrypted too.
+https://:{$HTTPS_PORT:8443} {
+	tls internal {
+		on_demand
+	}
+	import routes
+}
+
+# The same without TLS, for a CDN endpoint without "SSL for origin" (only if Bunny can't do the above).
+http://:{$HTTP_PORT:8080} {
+	import routes
+}
+
+# Lets :8443 make a certificate for whatever name Bunny asks for. On the loopback: nobody else can reach it.
+http://127.0.0.1:8081 {
+	bind 127.0.0.1
+	respond 200
+}
