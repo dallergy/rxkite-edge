@@ -5,7 +5,7 @@
 # bom-1:3070 directly instead of through Tailscale's SOCKS5 proxy, so both servers count as down and every
 # request gets 503). test/e2e.sh fails on 2.11.9 for that reason, so a Dependabot bump to 2.11 shows red until
 # Caddy fixes it.
-FROM caddy:2.10-alpine
+FROM caddy:2.11-alpine
 COPY Caddyfile /etc/caddy/Caddyfile
 # Caddy's own local certificate authority (for :8443) and its state live in memory-backed /tmp: nothing to keep.
 ENV XDG_DATA_HOME=/tmp/caddy XDG_CONFIG_HOME=/tmp/caddy
