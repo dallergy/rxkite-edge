@@ -5,7 +5,7 @@
 # and Caddy with edge/Caddyfile in front.
 #
 # Set CADDY_IMAGE to test a built image (needs Docker with host networking), or CADDY_BIN to a caddy binary
-# (2.10 or later; default: caddy on the PATH). Needs Go, Python 3 and curl.
+# (2.10; 2.11 fails, see edge/Dockerfile; default: caddy on the PATH). Needs Go, Python 3 and curl.
 set -euo pipefail
 
 TS_VERSION="${TS_VERSION:-1.106.6}"
