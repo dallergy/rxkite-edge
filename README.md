@@ -38,7 +38,7 @@ In prescribe, the app decides when rxkite.in serves the app and when it shows a 
 
 Nothing here touches rxkite.com or Cloudflare. Each step can be checked before the next.
 
-**1. Tailscale (free Personal plan)**
+**1. Tailscale (Standard plan: the free Personal plan is for non-commercial use only)**
 
 1. Merge `tailnet/policy.hujson` into Access controls. If the policy still has the default allow-everything rule, change its `"*"` source to `autogroup:member` first. Otherwise the edge containers could reach every device you have. The file's tests make the save fail if the edge can reach the servers on any other port.
 2. Settings → OAuth clients → create a client with scope **Auth Keys: write** and tag `tag:rxkite-edge`. Its secret (`tskey-client-…`) goes to Bunny in step 3. It doesn't expire the way auth keys do (90 days at most), and each container that starts with it becomes an ephemeral node that is removed when it stops.
@@ -82,7 +82,7 @@ Nothing here touches rxkite.com or Cloudflare. Each step can be checked before t
 ## Costs and speed
 
 - **Magic Containers:** about $1–3 a month for one instance at idle. RAM is $0.005 a GB-hour, CPU $0.02 an hour of CPU actually used, and the two containers need about 256 MB together. Traffic is billed as CDN traffic, at $0.03 a GB in Asia.
-- **Tailscale:** the free Personal plan.
+- **Tailscale:** the Standard plan, $8 a month for one user. Tagged devices (the servers and this container) are included, 50 a month. The free Personal plan is for non-commercial use only.
 - **Speed:** a request goes India → Bunny's Indian edge → Singapore → Mumbai, which adds roughly 100–150 ms compared with Cloudflare. That's fine for a backup, not as fast as the main path.
 
 ## Limits
